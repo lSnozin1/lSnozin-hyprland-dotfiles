@@ -14,10 +14,18 @@ ShellRoot {
     property string home: Quickshell.env("HOME")
     // -------------------------
 
+    signal modeRequested(string nextMode)
+
     IpcHandler {
         target: "widgets"
         function toggleLock(): void {
             root.locked = !root.locked
+        }
+        function setMode(mode: string): void {
+            const valid = ["menu", "terminal", "calc", "audio", "timer"]
+            if (valid.indexOf(mode) !== -1) {
+                root.modeRequested(mode)
+            }
         }
     }
 
@@ -37,19 +45,27 @@ ShellRoot {
 
             exclusionMode: ExclusionMode.Ignore
             color: "transparent"
-            mask: root.locked ? emptyMask : panelMask
+            mask: panelMask
             WlrLayershell.layer: WlrLayer.Bottom
             WlrLayershell.namespace: "desktop-widgets"
+            WlrLayershell.keyboardFocus: (!root.locked || workspacePanel.needsKeyboard)
+                ? WlrKeyboardFocus.OnDemand
+                : WlrKeyboardFocus.None
 
             Item {
                 id: editArea
                 anchors.fill: parent
             }
 
-            Region { id: emptyMask }
             Region {
                 id: panelMask
-                Region { item: editArea }
+                Region {
+                    item: !root.locked
+                        ? editArea
+                        : (workspacePanel.mode === "terminal"
+                            ? workspacePanel.modeButton
+                            : workspacePanel.panelFrame)
+                }
             }
 
             // ---- Widget 1: ASCII art ----
@@ -81,9 +97,17 @@ ShellRoot {
                 baseWidth: 300
             }
 
-            // ---- Widget 3: fetch terminal (kitty panel) ----
-            TerminalPanel {
-                id: termPanel
+            Connections {
+                target: root
+                function onModeRequested(nextMode) {
+                    workspacePanel.selectMode(nextMode)
+                }
+            }
+
+            // ---- Widget 3: mini-workspace (kitty panel + native QML tools) ----
+            WorkspaceWidget {
+                id: workspacePanel
+                name: "workspace"
                 locked: root.locked
                 accentColor: root.accent
                 panelOpacity: 1.0

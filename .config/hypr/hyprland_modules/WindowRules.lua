@@ -174,6 +174,14 @@ local sensoredCatchAll = hl.window_rule({
     no_screen_share = true,
 })
 
+local desktopCalculator = hl.window_rule({
+	name = "set-calculator-widget",
+	match = { class = "org.gnome.Calculator" },
+	float = true,
+	pin = true,
+	size = { 360, 600 }
+})
+
 
 -- window rule for Workspace 2 (Code)
 local moveVSCodeRule = hl.window_rule({
