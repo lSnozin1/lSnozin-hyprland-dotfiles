@@ -16,7 +16,7 @@ MAIN_RESOURCE_MANAGER = "resources"
 -- SECONDARY_RESOURCE_MANAGER = "missioncenter"
 
 -- Monitors
-MONITOR1        = "DP-1"
+MONITOR1        = "DP-3"
 MONITOR2        = "HDMI-A-1"
 --MONITOR3      = ""
 PRIMARY_MONITOR = MONITOR1

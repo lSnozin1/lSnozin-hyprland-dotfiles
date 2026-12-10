@@ -156,23 +156,52 @@ hl.on("window.title", checkAndMove)
 
 -- Block screen share section for privacy
 
-local noScreenShareSensoredApps = hl.window_rule({
-    name = "noscreenshare-sensored-apps",
+
+-- 1. Unconditional class catch-all (comment out anything you want visible)
+local censoredClasses = {
+    -- Personal / custom rules
+    "notepad\\+\\+\\.exe",
+    "firefox-mhmhm",
+
+    -- Password managers & 2FA
+    "Bitwarden",
+    "bitwarden",
+    "org\\.keepassxc\\.KeePassXC",
+    "KeePassXC",
+    "1Password",
+    "1password",
+    "Proton Pass",
+    "proton-pass",
+    "com\\.belmoussaoui\\.Authenticator",
+
+    -- System password / authentication prompts (Polkit & Keyrings)
+    "hyprpolkitagent",
+    "org\\.kde\\.polkit-kde-authentication-agent-1",
+    "polkit-gnome-authentication-agent-1",
+    "gcr-prompter",
+    "pinentry-.*",
+}
+
+local sensoredCatchAll = hl.window_rule({
+    name = "noscreenshare-apps-catchall",
     match = {
-        class = "^(firefox)$",
-        title = "^mhmhm —.*",
+        class = "^(" .. table.concat(censoredClasses, "|") .. ")$",
     },
     no_screen_share = true,
 })
 
--- Catch-all rule: Censors any of these apps unconditionally by class
-local sensoredCatchAll = hl.window_rule({
-    name = "noscreenshare-apps-catchall",
+-- 2. Sensitive popups inside otherwise visible apps (like Steam PagSeguro, Bitwarden, Private windows)
+local sensoredPopups = hl.window_rule({
+    name = "noscreenshare-sensitive-popups",
     match = {
-        class = "^(notepad\\+\\+\\.exe)$",
+        title = "(?i).*(pagseguro|pagbank|boacompra|extension: \\(bitwarden|private browsing).*",
     },
     no_screen_share = true,
 })
+
+
+
+
 
 local desktopCalculator = hl.window_rule({
 	name = "set-calculator-widget",
