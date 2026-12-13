@@ -19,7 +19,7 @@ Item {
     property int termW: 480
     property int termH: 400
 
-    property string monitorName: "DP-1"
+    property string monitorName: "DP-3"
     property int screenW: 1920
     property int screenH: 1080
     property string socket: "/tmp/fetch-panel"

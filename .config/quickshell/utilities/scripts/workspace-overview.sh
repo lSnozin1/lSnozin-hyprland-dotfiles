@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-qml="$HOME/.config/hypr/utilities/quickshell/workspace-overview.qml"
+qml="$HOME/.config/quickshell/workspace-overview/workspace-overview.qml"
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/workspace-overview"
 
 # Optional: still image (png/jpg/webp) shown on empty workspace cards

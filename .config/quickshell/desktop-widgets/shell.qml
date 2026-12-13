@@ -7,7 +7,7 @@ ShellRoot {
     id: root
 
     // ---- Shared settings ----
-    property string monitorName: "DP-1"
+    property string monitorName: "DP-3"
     property bool locked: true
     property bool showAscii: false
     property color accent: "#ff79c6"

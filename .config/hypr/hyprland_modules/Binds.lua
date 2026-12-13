@@ -118,7 +118,7 @@ hl.bind("ALT + TAB", hl.dsp.exec_cmd("~/.config/quickshell/utilities/scripts/"))
 -- enables / disables editing on widgets
 hl.bind(mainMod .. " + W", hl.dsp.exec_cmd("qs ipc -p ~/.config/quickshell/desktop-widgets call widgets toggleLock"))
 
--- Faster mouse scroll while Super is held.
+-- ── Faster mouse scroll while Super is held. ──
 
 -- Listens to every keyboard event and changes input.scroll_factor on the fly.
 hl.on("input.keyboard.key", function(keycode, _, state)
