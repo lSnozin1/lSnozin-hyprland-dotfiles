@@ -1,0 +1,275 @@
+#!/usr/bin/env python3
+import colorsys
+import json
+import math
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import time
+import tomllib
+
+DISPLAY_KEY = os.environ.get("WAYWALLEN_DISPLAY", "layer-69ce497d68a9ae1f2e028dfadf181ea2")
+CFG_PATH = os.path.expanduser("~/.config/waywallen/config.toml")
+DB_PATH = os.path.expanduser("~/.local/share/waywallen/waywallen-v2.db")
+OUT_PATH = os.path.expanduser("~/.config/noctalia/palettes/waywallen-auto.json")
+PALETTE_NAME = "waywallen-auto"
+POLL_SECS = 1.5
+
+
+def hls_hex(h, l, s):
+    r, g, b = colorsys.hls_to_rgb(h % 1.0, max(0.0, min(1.0, l)), max(0.0, min(1.0, s)))
+    return f"#{int(r * 255):02x}{int(g * 255):02x}{int(b * 255):02x}"
+
+
+def hue_dist(a, b):
+    d = abs(a - b) % 1.0
+    return min(d, 1.0 - d)
+
+
+def shift_hue(a, b, weight=0.35, max_shift=0.03):
+    diff = ((b - a + 0.5) % 1.0) - 0.5
+    diff = max(-max_shift, min(max_shift, diff * weight))
+    return (a + diff) % 1.0
+
+
+def get_target_wid():
+    with open(CFG_PATH, "rb") as f:
+        cfg = tomllib.load(f)
+    wid = cfg.get("display", {}).get(DISPLAY_KEY, {}).get("last_wallpaper")
+    if not wid:
+        wid = cfg.get("global", {}).get("last_wallpaper")
+    return int(wid) if wid else None
+
+
+def get_preview_info(wid):
+    db = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
+    try:
+        row = db.execute(
+            "SELECT i.display_name, l.path, i.preview_path, i.path "
+            "FROM item i JOIN library l ON i.library_id = l.id WHERE i.id = ?",
+            (wid,),
+        ).fetchone()
+    finally:
+        db.close()
+    if not row:
+        return None, None
+    name, lib_path, prev_path, item_path = row
+    rel = prev_path or item_path
+    return name, os.path.join(lib_path, rel)
+
+
+def build_palette(img_path):
+    out = subprocess.check_output(
+        ["magick", f"{img_path}[0]", "-resize", "160x160", "-colors", "12", "-format", "%c", "histogram:info:"],
+        text=True,
+    )
+    clusters = []
+    for cnt_s, hx in re.findall(r"^\s*(\d+):.*#([0-9A-Fa-f]{6})", out, re.M):
+        r = int(hx[0:2], 16) / 255.0
+        g = int(hx[2:4], 16) / 255.0
+        b = int(hx[4:6], 16) / 255.0
+        h, l, s = colorsys.rgb_to_hls(r, g, b)
+        clusters.append((int(cnt_s), h, l, s))
+
+    total = sum(c[0] for c in clusters) or 1
+    accents = [c for c in clusters if 0.22 <= c[2] <= 0.82 and c[3] >= 0.14] or clusters
+    top = max(accents, key=lambda c: (c[0] / total) * (c[3] ** 0.6 + 0.05))
+    mono = top[3] < 0.10
+
+    family = [c for c in accents if hue_dist(c[1], top[1]) <= 0.05] or [top]
+    sin_sum = sum(c[0] * math.sin(2 * math.pi * c[1]) for c in family)
+    cos_sum = sum(c[0] * math.cos(2 * math.pi * c[1]) for c in family)
+    ph = (math.atan2(sin_sum, cos_sum) / (2 * math.pi)) % 1.0
+
+    darks = [c for c in clusters if c[2] <= 0.45 and c[3] >= 0.10 and (c[0] / total) >= 0.03]
+    shadow_h = max(darks, key=lambda c: c[0])[1] if darks else ph
+    sh = shift_hue(ph, shadow_h)
+
+    ter_pool = [c for c in accents if hue_dist(c[1], ph) >= 0.14 and c[3] >= 0.18]
+    terh = max(ter_pool, key=lambda c: (c[0] / total) * (c[3] + 0.1))[1] if ter_pool else (ph + 0.42) % 1.0
+
+    if mono:
+        p_hex = hls_hex(ph, 0.78, 0.08)
+        s_hex = hls_hex(sh, 0.68, 0.06)
+        t_hex = hls_hex(terh, 0.72, 0.12)
+        surf = hls_hex(sh, 0.07, 0.05)
+        surf_v = hls_hex(sh, 0.14, 0.05)
+        hover = hls_hex(sh, 0.21, 0.05)
+        outline = hls_hex(sh, 0.48, 0.05)
+        on_surf = "#f4f4f6"
+        on_surf_v = "#c9c9cf"
+    else:
+        p_hex = hls_hex(ph, 0.70, 0.90)
+        s_hex = hls_hex(sh, 0.72, 0.34)
+        t_hex = hls_hex(terh, 0.74, 0.65)
+        surf = hls_hex(sh, 0.06, 0.65)
+        surf_v = hls_hex(sh, 0.14, 0.42)
+        hover = hls_hex(sh, 0.21, 0.40)
+        outline = hls_hex(sh, 0.48, 0.28)
+        on_surf = hls_hex(ph, 0.97, 0.55)
+        on_surf_v = hls_hex(sh, 0.84, 0.28)
+
+    light_surf = hls_hex(ph, 0.97, 0.05 if mono else 0.45)
+    light_var = hls_hex(ph, 0.91, 0.05 if mono else 0.38)
+    light_hov = hls_hex(ph, 0.87, 0.05 if mono else 0.40)
+    light_pri = hls_hex(ph, 0.38, 0.08 if mono else 0.75)
+    light_sec = hls_hex(sh, 0.46, 0.06 if mono else 0.35)
+    light_ter = hls_hex(terh, 0.45, 0.12 if mono else 0.55)
+    light_out = hls_hex(sh, 0.58, 0.05 if mono else 0.24)
+
+    palette = {
+        "dark": {
+            "mPrimary": p_hex,
+            "mOnPrimary": hls_hex(ph, 0.14, 0.10 if mono else 0.65),
+            "mSecondary": s_hex,
+            "mOnSecondary": hls_hex(sh, 0.15, 0.10 if mono else 0.42),
+            "mTertiary": t_hex,
+            "mOnTertiary": hls_hex(terh, 0.16, 0.12 if mono else 0.50),
+            "mError": "#ff595f",
+            "mOnError": "#4d0a0d",
+            "mSurface": surf,
+            "mOnSurface": on_surf,
+            "mSurfaceVariant": surf_v,
+            "mOnSurfaceVariant": on_surf_v,
+            "mOutline": outline,
+            "mShadow": "#000000",
+            "mHover": hover,
+            "mOnHover": on_surf,
+            "terminal": {
+                "normal": {
+                    "black": surf,
+                    "red": "#ff595f",
+                    "green": "#8eff69",
+                    "yellow": "#ffdd59",
+                    "blue": "#6ba6ff",
+                    "magenta": p_hex,
+                    "cyan": t_hex,
+                    "white": on_surf,
+                },
+                "bright": {
+                    "black": outline,
+                    "red": "#ff8589",
+                    "green": "#b0ff96",
+                    "yellow": "#ffe996",
+                    "blue": "#9bc2ff",
+                    "magenta": hls_hex(ph, 0.78, 0.10 if mono else 0.85),
+                    "cyan": hls_hex(terh, 0.82, 0.12 if mono else 0.70),
+                    "white": "#ffffff",
+                },
+                "foreground": on_surf,
+                "background": surf,
+                "cursor": p_hex,
+                "cursorText": surf,
+                "selectionFg": on_surf,
+                "selectionBg": hover,
+            },
+        },
+        "light": {
+            "mPrimary": light_pri,
+            "mOnPrimary": "#ffffff",
+            "mSecondary": light_sec,
+            "mOnSecondary": "#ffffff",
+            "mTertiary": light_ter,
+            "mOnTertiary": "#ffffff",
+            "mError": "#b42338",
+            "mOnError": "#ffffff",
+            "mSurface": light_surf,
+            "mOnSurface": surf,
+            "mSurfaceVariant": light_var,
+            "mOnSurfaceVariant": hls_hex(sh, 0.24, 0.06 if mono else 0.38),
+            "mOutline": light_out,
+            "mShadow": "#000000",
+            "mHover": light_hov,
+            "mOnHover": surf,
+            "terminal": {
+                "normal": {
+                    "black": light_var,
+                    "red": "#c32643",
+                    "green": "#477d2d",
+                    "yellow": "#8e6800",
+                    "blue": "#3d3bd1",
+                    "magenta": light_pri,
+                    "cyan": light_ter,
+                    "white": surf,
+                },
+                "bright": {
+                    "black": light_out,
+                    "red": "#a82839",
+                    "green": "#36691c",
+                    "yellow": "#725100",
+                    "blue": "#3333ad",
+                    "magenta": light_sec,
+                    "cyan": light_ter,
+                    "white": surf,
+                },
+                "foreground": surf,
+                "background": light_surf,
+                "cursor": light_pri,
+                "cursorText": light_surf,
+                "selectionFg": surf,
+                "selectionBg": light_hov,
+            },
+        },
+    }
+    return palette, p_hex, surf
+
+
+def apply_palette(wid):
+    name, img_path = get_preview_info(wid)
+    if not img_path or not os.path.exists(img_path):
+        print(f"[waywallen-noctalia-sync] Preview not found for wallpaper {wid}: {img_path}", file=sys.stderr, flush=True)
+        return False
+
+    palette, p_hex, surf = build_palette(img_path)
+    os.makedirs(os.path.dirname(OUT_PATH), exist_ok=True)
+    tmp_path = OUT_PATH + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        json.dump(palette, f, indent=2)
+    os.replace(tmp_path, OUT_PATH)
+
+    cmds = [
+        ["noctalia", "msg", "config-reload"],
+        ["noctalia", "msg", "color-scheme-set", "custom", PALETTE_NAME],
+        ["noctalia", "msg", "templates-apply"],
+    ]
+    for cmd in cmds:
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0:
+            print(f"[waywallen-noctalia-sync] Command failed: {cmd} -> {res.stderr.strip()}", file=sys.stderr, flush=True)
+            return False
+
+    print(f"[waywallen-noctalia-sync] Applied {wid} ({name}): primary={p_hex} surface={surf}", flush=True)
+    return True
+
+
+def main():
+    once = "--once" in sys.argv[1:]
+    applied_wid = None
+    last_stat = None
+
+    while True:
+        try:
+            st = os.stat(CFG_PATH)
+            sig = (st.st_mtime_ns, st.st_size)
+            if applied_wid is None or sig != last_stat:
+                wid = get_target_wid()
+                last_stat = sig
+                if wid is not None and wid != applied_wid:
+                    if apply_palette(wid):
+                        applied_wid = wid
+                    else:
+                        last_stat = None
+        except Exception as exc:
+            print(f"[waywallen-noctalia-sync] Error: {exc}", file=sys.stderr, flush=True)
+            last_stat = None
+
+        if once:
+            sys.exit(0 if applied_wid is not None else 1)
+        time.sleep(POLL_SECS)
+
+
+if __name__ == "__main__":
+    main()
+

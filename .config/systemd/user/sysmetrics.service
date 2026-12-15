@@ -1,0 +1,10 @@
+[Unit]
+Description=Collect lightweight desktop hardware and thermal metrics to SQLite
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/.local/bin/sysmetrics-collect.py
+Nice=19
+IOSchedulingClass=idle
+NoNewPrivileges=yes
+MemoryMax=64M
