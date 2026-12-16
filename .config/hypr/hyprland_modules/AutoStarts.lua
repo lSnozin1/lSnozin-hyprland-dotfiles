@@ -15,8 +15,6 @@ hl.on("hyprland.start", function()
 	--noctalia (only kinda slightly important (arguably more important than hyprland itself (oky not really but still)))
 	hl.exec_cmd("noctalia >/dev/null 2>&1 &")
 
-	hl.exec_cmd("swaync")
-
 	-- Shares session info so background features like screen sharing and file pickers work properly
 	hl.exec_cmd("dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP")
 

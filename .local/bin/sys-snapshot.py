@@ -55,13 +55,15 @@ SKIP_DIRS = {
 IGNORED_SENSOR_SUBSTRINGS = ("AUXTIN",)
 
 
-def run_cmd(cmd: list[str], timeout: int = 20) -> tuple[int, str, str]:
+def run_cmd(cmd: list[str], timeout: int = 20, c_locale: bool = True) -> tuple[int, str, str]:
+    env = {**os.environ, "LC_ALL": "C"} if c_locale else None
     try:
         res = subprocess.run(
             cmd,
             capture_output=True,
             text=True,
             timeout=timeout,
+            env=env,
             check=False,
         )
         return res.returncode, res.stdout.strip(), res.stderr.strip()
@@ -93,7 +95,7 @@ def parse_pacman_size(size_str: str) -> float:
     if len(parts) != 2:
         return 0.0
     try:
-        val = float(parts[0])
+        val = float(parts[0].replace(",", "."))
     except ValueError:
         return 0.0
     mult = {
@@ -374,13 +376,18 @@ def section_hardware_deep(include_hardware: bool) -> str:
         lines.append("- Skipped (re-run with `--hardware` for sudo SMART drive diagnostics and firmware check).")
         return "\n".join(lines)
 
-    # Discover physical disks via lsblk
+    # Discover physical disks via lsblk (skip virtual/optical devices)
+    virtual_prefixes = ("/dev/zram", "/dev/loop", "/dev/ram", "/dev/sr", "/dev/dm-")
     rc, lsblk_out, _ = run_cmd(["lsblk", "-dnpo", "NAME,TYPE,MODEL,SIZE"])
     disks: list[tuple[str, str]] = []
     if rc == 0:
         for ln in lsblk_out.splitlines():
             parts = ln.split(None, 2)
-            if len(parts) >= 2 and parts[1] == "disk":
+            if (
+                len(parts) >= 2
+                and parts[1] == "disk"
+                and not parts[0].startswith(virtual_prefixes)
+            ):
                 disks.append((parts[0], parts[2] if len(parts) > 2 else ""))
 
     if not shutil.which("smartctl"):
@@ -425,7 +432,10 @@ def section_hardware_deep(include_hardware: bool) -> str:
                     for attr in ata_table:
                         if attr.get("name") in interesting:
                             raw_val = attr.get("raw", {}).get("string", attr.get("value"))
-                            extras.append(f"{attr['name']}={raw_val}")
+                            if attr["name"] in {"Percent_Lifetime_Remain", "Wear_Leveling_Count"}:
+                                extras.append(f"{attr['name']}=val:{attr.get('value')}/raw:{raw_val}")
+                            else:
+                                extras.append(f"{attr['name']}={raw_val}")
                 extra_str = f" | {', '.join(extras)}" if extras else ""
                 lines.append(
                     f"- **`{dev}`** ({desc}): **{status_txt}** | temp={temp}°C | power_on={poh}h{extra_str}"
@@ -525,7 +535,10 @@ def section_stability_and_logs(days: int) -> str:
             msg = obj.get("MESSAGE", "")
             if isinstance(msg, list):
                 msg = bytes(msg).decode("utf-8", errors="ignore")
-            counts[(str(unit), normalize_log_msg(str(msg)))] += 1
+            norm_msg = normalize_log_msg(str(msg)).strip()
+            if not norm_msg:
+                continue
+            counts[(str(unit), norm_msg)] += 1
 
         total_unique = len(counts)
         lines.append(f"- Total unique error signatures sampled: **{total_unique}** (showing top 25)")
@@ -542,7 +555,9 @@ def section_stability_and_logs(days: int) -> str:
     lines.append("")
     lines.append(f"### Targeted Kernel Fault Scan (OOM, Thermal, NVIDIA Xid, Hardware/FS, Last {days} Days)")
     pattern = (
-        r"oom-kill|Out of memory|Killed process|thermal|throttl|Xid|NVRM|"
+        r"oom-kill|Out of memory|Killed process|"
+        r"thermal.*(throttl|critical|overheat|trip)|cpu.*throttl|"
+        r"Xid|NVRM: (Xid|GPU|Assert|Failed|Error|RmInitAdapter)|"
         r"Hardware Error|mce:|Machine check|I/O error|link is down|resetting link|"
         r"remounting filesystem read-only|ntfs3.*dirty|EXT4-fs error|BTRFS error"
     )
@@ -581,12 +596,14 @@ def section_stability_and_logs(days: int) -> str:
         "journalctl", "--user", "-u", "pipewire*", "-u", "wireplumber*",
         "-p", "err..emerg", "--since", f"{days} days ago", "--no-pager", "-n", "10"
     ])
-    lines.append(
-        f"- PipeWire/WirePlumber errors ({days}d): {len(audio_errs.splitlines()) if audio_errs else 0}"
-    )
-    if audio_errs:
+    audio_lines = [
+        ln for ln in audio_errs.splitlines()
+        if ln.strip() and not ln.startswith("-- ")
+    ]
+    lines.append(f"- PipeWire/WirePlumber errors ({days}d): {len(audio_lines)}")
+    if audio_lines:
         lines.append("```text")
-        lines.extend(audio_errs.splitlines()[-6:])
+        lines.extend(audio_lines[-6:])
         lines.append("```")
 
     # Boot time
@@ -797,14 +814,20 @@ def section_packages_and_hygiene() -> str:
     else:
         lines.append("  - None active.")
 
-    # Broken symlinks in user config/local dirs
+    # Broken symlinks in user config/local dirs (skip normal runtime lockfiles & Steam runtime)
+    lock_symlinks = {"lock", "SingletonLock", "SingletonCookie", "SingletonSocket"}
     broken_links: list[str] = []
     for base in (HOME / ".config", HOME / ".local/bin", HOME / ".local/share"):
         if not base.exists():
             continue
         for root, dirs, files in os.walk(base):
-            dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+            dirs[:] = [
+                d for d in dirs
+                if d not in SKIP_DIRS and not d.startswith("steamrt") and d != "pv-runtime"
+            ]
             for name in files + dirs:
+                if name in lock_symlinks:
+                    continue
                 full = Path(root) / name
                 if full.is_symlink() and not full.exists():
                     broken_links.append(str(full.relative_to(HOME)))
@@ -843,9 +866,11 @@ def section_storage_and_configs() -> str:
     else:
         lines.append("- All `/dev/*` mounts are read-write (no accidental read-only fallback).")
 
-    # Check high inode usage (>80%)
+    # Check high inode usage (>=80%), skipping read-only AppImage FUSE mounts
     high_inodes = []
     for ln in df_i.splitlines()[1:]:
+        if "/tmp/.mount_" in ln or ".AppImage" in ln:
+            continue
         parts = ln.split()
         if len(parts) >= 5 and parts[4].endswith("%"):
             try:
