@@ -22,7 +22,7 @@ hl.monitor({
 
 hl.monitor({
 	output = MONITOR2,
-	mode = "preferred",
+	mode = "1920x1080@100",
 	position = "1920x0",
 	scale = "1.0",
 })
